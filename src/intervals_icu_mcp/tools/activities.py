@@ -38,8 +38,9 @@ def _summarize_activity(activity: Any) -> dict[str, Any]:
     # Performance metrics
     if activity.average_watts:
         item["average_watts"] = activity.average_watts
-    if activity.normalized_power:
-        item["normalized_power"] = activity.normalized_power
+    normalized_power = activity.normalized_power or activity.weighted_average_watts
+    if normalized_power:
+        item["normalized_power"] = normalized_power
     if activity.average_heartrate:
         item["average_heartrate"] = activity.average_heartrate
     if activity.average_cadence:
@@ -51,7 +52,27 @@ def _summarize_activity(activity: Any) -> dict[str, Any]:
     if activity.icu_intensity:
         item["intensity_factor"] = intensity_factor(activity.icu_intensity)
 
+    # Athlete-entered ratings and plan compliance: only when the API has a value
+    if activity.perceived_exertion is not None:
+        item["rpe"] = activity.perceived_exertion
+    if activity.feel is not None:
+        item["feel"] = activity.feel
+    if activity.session_rpe is not None:
+        item["session_rpe"] = activity.session_rpe
+    if activity.compliance is not None:
+        item["compliance_pct"] = round(activity.compliance, 1)
+
     return item
+
+
+def _subjective_scales(activities: list[Any]) -> dict[str, str]:
+    """Scales for the subjective ratings present on any of the activities."""
+    scales: dict[str, str] = {}
+    if any(a.feel is not None for a in activities):
+        scales["feel"] = "1-5"
+    if any(a.perceived_exertion is not None for a in activities):
+        scales["rpe"] = "1-10"
+    return scales
 
 
 async def get_recent_activities(
@@ -60,8 +81,11 @@ async def get_recent_activities(
     athlete_id: Annotated[str | None, "Athlete ID (for coaches managing multiple athletes)"] = None,
     ctx: Context | None = None,
 ) -> str:
-    """List the athlete's most recent activities (default last 30 days) — LIGHT summary per item (distance, duration, power, HR, training load).
+    """List the athlete's most recent activities (default last 30 days) — LIGHT summary per item (distance, duration, power incl. NP, HR, training load).
 
+    Items also carry the athlete's RPE, Feel, session RPE and plan compliance %
+    when recorded (keys omitted when not), so one call covers a week's
+    subjective review — no per-activity icu_get_activity_details needed.
     Use for "what have I done recently?", "show last week's rides". For
     one specific activity by ID use icu_get_activity_details; to search by
     name/tag use icu_search_activities.
@@ -88,9 +112,11 @@ async def get_recent_activities(
                 )
 
             activities_data = [_summarize_activity(a) for a in activities]
+            scales = _subjective_scales(activities)
 
             return ResponseBuilder.build_response(
                 data={"activities": activities_data, "count": len(activities_data)},
+                metadata={"subjective_scales": scales} if scales else None,
                 query_type="recent_activities",
             )
 
@@ -111,7 +137,7 @@ async def get_activities_by_date(
     athlete_id: Annotated[str | None, "Athlete ID (for coaches managing multiple athletes)"] = None,
     ctx: Context | None = None,
 ) -> str:
-    """List activities within an EXPLICIT date window (oldest..newest) — LIGHT summary per item.
+    """List activities within an EXPLICIT date window (oldest..newest) — LIGHT summary per item, same item shape as icu_get_recent_activities (incl. NP, RPE, Feel, session RPE, compliance % when recorded).
 
     Unlike icu_get_recent_activities (anchored to today and capped at 100), this
     targets an arbitrary historical window and is bounded only by `limit`. Use for
@@ -140,9 +166,11 @@ async def get_activities_by_date(
                 )
 
             activities_data = [_summarize_activity(a) for a in activities]
+            scales = _subjective_scales(activities)
 
             return ResponseBuilder.build_response(
                 data={"activities": activities_data, "count": len(activities_data)},
+                metadata={"subjective_scales": scales} if scales else None,
                 query_type="activities_by_date",
             )
 
@@ -158,7 +186,7 @@ async def get_activity_details(
     activity_id: Annotated[str, "Activity ID to fetch"],
     ctx: Context | None = None,
 ) -> str:
-    """Fetch the headline SUMMARY of one activity — name, sport, date, distance, duration, training load, weather, plus all top-level metrics in a single JSON blob.
+    """Fetch the headline SUMMARY of one activity — name, sport, date, distance, duration, training load, weather, RPE/Feel/session RPE, plan compliance, plus all top-level metrics in a single JSON blob.
 
     Use for "how was my ride?", "tell me about activity X". For lap-by-lap or
     per-interval breakdown use icu_get_activity_intervals; for second-by-second
@@ -244,6 +272,8 @@ async def get_activity_details(
                 training_metrics["hrss"] = round(activity.hrss, 0)
             if activity.trimp:
                 training_metrics["trimp"] = round(activity.trimp, 0)
+            if activity.compliance is not None:
+                training_metrics["compliance_pct"] = round(activity.compliance, 1)
             if training_metrics:
                 activity_data["training"] = training_metrics
 
@@ -264,6 +294,8 @@ async def get_activity_details(
                 subjective["feel"] = activity.feel
             if activity.perceived_exertion:
                 subjective["rpe"] = activity.perceived_exertion
+            if activity.session_rpe is not None:
+                subjective["session_rpe"] = activity.session_rpe
             if subjective:
                 activity_data["subjective"] = subjective
 
@@ -288,14 +320,9 @@ async def get_activity_details(
                 analysis["data_availability"] = strava_note
 
             metadata: dict[str, Any] = {}
-            if activity.feel is not None or activity.perceived_exertion is not None:
-                scales = {}
-                if activity.feel is not None:
-                    scales["feel"] = "1-5"
-                if activity.perceived_exertion is not None:
-                    scales["rpe"] = "1-10"
-                if scales:
-                    metadata["subjective_scales"] = scales
+            scales = _subjective_scales([activity])
+            if scales:
+                metadata["subjective_scales"] = scales
 
             return ResponseBuilder.build_response(
                 data=activity_data,
@@ -745,8 +772,9 @@ async def search_activities_full(
                 performance: dict[str, Any] = {}
                 if activity.average_watts:
                     performance["average_watts"] = activity.average_watts
-                if activity.normalized_power:
-                    performance["normalized_power"] = activity.normalized_power
+                normalized_power = activity.normalized_power or activity.weighted_average_watts
+                if normalized_power:
+                    performance["normalized_power"] = normalized_power
                 if activity.average_heartrate:
                     performance["average_heartrate"] = activity.average_heartrate
                 if activity.average_cadence:

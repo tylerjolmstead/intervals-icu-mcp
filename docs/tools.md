@@ -89,8 +89,8 @@ resource takes no arguments and always reflects the configured default athlete.
 
 | Tool                     | Description                                       |
 | ------------------------ | ------------------------------------------------- |
-| `icu_get_recent_activities`  | List recent activities with summary metrics       |
-| `icu_get_activities_by_date` | List activities in an explicit date window (oldest..newest) |
+| `icu_get_recent_activities`  | List recent activities with summary metrics (incl. NP, RPE, Feel, session RPE, compliance) |
+| `icu_get_activities_by_date` | List activities in an explicit date window (oldest..newest), same item shape |
 | `icu_get_activity_details`   | Get comprehensive details for a specific activity |
 | `icu_search_activities`      | Search activities by name or tag                  |
 | `icu_search_activities_full` | Search activities with full details               |

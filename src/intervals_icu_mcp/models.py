@@ -279,27 +279,9 @@ class ActivitySummary(BaseModel):
     icu_intensity: float | None = None
     source: str | None = None
     note: str | None = Field(default=None, alias="_note")
-
-
-class Activity(ActivitySummary):
-    """Detailed activity with full information."""
-
-    athlete_id: str | None = None
-    description: str | None = None
-    calories: int | None = None
-    carbs_ingested: int | None = None
-    carbs_used: int | None = None
-    device_name: str | None = None
-    max_heartrate: int | None = None
-    max_speed: float | None = None
-    max_watts: int | None = None
-    max_cadence: float | None = None
+    # The API has no `normalized_power` key; Intervals.icu's NP-style figure is
+    # `icu_weighted_avg_watts`. It is on every Activity, list responses included.
     weighted_average_watts: int | None = Field(default=None, alias="icu_weighted_avg_watts")
-    variability_index: float | None = None
-    efficiency_factor: float | None = None
-    tss: float | None = None
-    hrss: float | None = None
-    trimp: float | None = None
     feel: int | None = None
     # Intervals.icu stores the athlete-entered RPE in `icu_rpe` (int 1-10).
     # `perceived_exertion` is the Strava-imported mirror of the same rating and
@@ -312,32 +294,8 @@ class Activity(ActivitySummary):
         validation_alias=AliasChoices("icu_rpe", "perceived_exertion"),
     )
     compliance: float | None = None
-    avg_lr_balance: float | None = None
-    commute: bool | None = None
-    race: bool | None = None
-    sub_type: str | None = None
-    tags: list[str] | None = None
-    trainer: bool | None = None
-    indoor: bool | None = None
-    analyzed: str | None = None
-    # Chat that holds the activity's notes/comments; None until the first message.
-    icu_chat_id: int | None = None
-    # Open-Meteo weather, present when has_weather is true (supporter feature)
-    has_weather: bool | None = None
-    average_weather_temp: float | None = None
-    min_weather_temp: float | None = None
-    max_weather_temp: float | None = None
-    average_feels_like: float | None = None
-    min_feels_like: float | None = None
-    max_feels_like: float | None = None
-    average_wind_speed: float | None = None
-    average_wind_gust: float | None = None
-    prevailing_wind_deg: int | None = None
-    headwind_percent: float | None = None
-    tailwind_percent: float | None = None
-    average_clouds: int | None = None
-    max_rain: float | None = None
-    max_snow: float | None = None
+    # Session RPE (sRPE load), computed by Intervals.icu from the RPE and duration.
+    session_rpe: int | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -366,6 +324,52 @@ class Activity(ActivitySummary):
         if isinstance(v, float):
             return math.floor(v + 0.5) if math.isfinite(v) else None
         return v
+
+
+class Activity(ActivitySummary):
+    """Detailed activity with full information."""
+
+    athlete_id: str | None = None
+    description: str | None = None
+    calories: int | None = None
+    carbs_ingested: int | None = None
+    carbs_used: int | None = None
+    device_name: str | None = None
+    max_heartrate: int | None = None
+    max_speed: float | None = None
+    max_watts: int | None = None
+    max_cadence: float | None = None
+    variability_index: float | None = None
+    efficiency_factor: float | None = None
+    tss: float | None = None
+    hrss: float | None = None
+    trimp: float | None = None
+    avg_lr_balance: float | None = None
+    commute: bool | None = None
+    race: bool | None = None
+    sub_type: str | None = None
+    tags: list[str] | None = None
+    trainer: bool | None = None
+    indoor: bool | None = None
+    analyzed: str | None = None
+    # Chat that holds the activity's notes/comments; None until the first message.
+    icu_chat_id: int | None = None
+    # Open-Meteo weather, present when has_weather is true (supporter feature)
+    has_weather: bool | None = None
+    average_weather_temp: float | None = None
+    min_weather_temp: float | None = None
+    max_weather_temp: float | None = None
+    average_feels_like: float | None = None
+    min_feels_like: float | None = None
+    max_feels_like: float | None = None
+    average_wind_speed: float | None = None
+    average_wind_gust: float | None = None
+    prevailing_wind_deg: int | None = None
+    headwind_percent: float | None = None
+    tailwind_percent: float | None = None
+    average_clouds: int | None = None
+    max_rain: float | None = None
+    max_snow: float | None = None
 
 
 class ActivitySearchResult(BaseModel):

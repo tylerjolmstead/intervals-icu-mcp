@@ -15,6 +15,7 @@ from intervals_icu_mcp.tools.activities import (
     download_fit_file,
     download_gpx_file,
     get_activities_around,
+    get_activities_by_date,
     get_recent_activities,
     search_activities,
     search_activities_full,
@@ -120,6 +121,117 @@ class TestGetRecentActivities:
         assert response["error"]["type"] == "api_error"
 
 
+class TestListSubjectiveAndCompliance:
+    """RPE, Feel, session RPE, compliance and NP on the LIGHT list items.
+
+    The list endpoint returns full Activity objects, so these fields arrive on
+    every item — explicitly null when the athlete has not recorded them.
+    """
+
+    _RATED = {
+        "id": "a1",
+        "name": "Threshold Ride",
+        "start_date_local": "2026-05-19T08:00:00",
+        "type": "Ride",
+        "moving_time": 3600,
+        "icu_average_watts": 210,
+        "icu_weighted_avg_watts": 231,
+        "icu_rpe": 7,
+        "perceived_exertion": 5.0,  # icu_rpe wins over the Strava mirror
+        "feel": 2,
+        "session_rpe": 420,
+        "compliance": 96.4321,
+    }
+    # The real API shape for an unrated, unplanned activity: keys present, null.
+    _UNRATED = {
+        "id": "a2",
+        "name": "Easy Spin",
+        "start_date_local": "2026-05-18T07:00:00",
+        "type": "Ride",
+        "icu_weighted_avg_watts": None,
+        "icu_rpe": None,
+        "perceived_exertion": None,
+        "feel": None,
+        "session_rpe": None,
+        "compliance": None,
+    }
+
+    async def test_items_with_and_without_fields(self, mock_config, respx_mock):
+        respx_mock.get("/athlete/i123456/activities").mock(
+            return_value=Response(200, json=[self._RATED, self._UNRATED])
+        )
+
+        result = await get_recent_activities(ctx=_make_ctx(mock_config))
+        response = json.loads(result)
+
+        rated, unrated = response["data"]["activities"]
+        assert rated["rpe"] == 7
+        assert rated["feel"] == 2
+        assert rated["session_rpe"] == 420
+        assert rated["compliance_pct"] == 96.4
+        assert rated["normalized_power"] == 231
+        for key in ("rpe", "feel", "session_rpe", "compliance_pct", "normalized_power"):
+            assert key not in unrated
+        assert response["metadata"]["subjective_scales"] == {"feel": "1-5", "rpe": "1-10"}
+
+    async def test_no_ratings_no_scale_metadata(self, mock_config, respx_mock):
+        respx_mock.get("/athlete/i123456/activities").mock(
+            return_value=Response(200, json=[self._UNRATED])
+        )
+
+        result = await get_recent_activities(ctx=_make_ctx(mock_config))
+        response = json.loads(result)
+
+        assert "subjective_scales" not in response.get("metadata", {})
+
+    async def test_null_icu_rpe_falls_back_to_perceived_exertion(self, mock_config, respx_mock):
+        """Same precedence and rounding as icu_get_activity_details."""
+        respx_mock.get("/athlete/i123456/activities").mock(
+            return_value=Response(
+                200,
+                json=[{**self._UNRATED, "perceived_exertion": 6.5}],
+            )
+        )
+
+        result = await get_recent_activities(ctx=_make_ctx(mock_config))
+        response = json.loads(result)
+
+        item = response["data"]["activities"][0]
+        assert item["rpe"] == 7
+        assert "feel" not in item
+        assert response["metadata"]["subjective_scales"] == {"rpe": "1-10"}
+
+    async def test_compliance_zero_is_kept(self, mock_config, respx_mock):
+        """0% compliance is information (planned workout not done as planned)."""
+        respx_mock.get("/athlete/i123456/activities").mock(
+            return_value=Response(200, json=[{**self._UNRATED, "compliance": 0.0}])
+        )
+
+        result = await get_recent_activities(ctx=_make_ctx(mock_config))
+        response = json.loads(result)
+
+        assert response["data"]["activities"][0]["compliance_pct"] == 0.0
+
+    async def test_by_date_shares_item_shape(self, mock_config, respx_mock):
+        respx_mock.get("/athlete/i123456/activities").mock(
+            return_value=Response(200, json=[self._RATED, self._UNRATED])
+        )
+
+        result = await get_activities_by_date(oldest="2026-05-01", ctx=_make_ctx(mock_config))
+        response = json.loads(result)
+
+        rated, unrated = response["data"]["activities"]
+        assert {k: rated[k] for k in ("rpe", "feel", "session_rpe", "compliance_pct")} == {
+            "rpe": 7,
+            "feel": 2,
+            "session_rpe": 420,
+            "compliance_pct": 96.4,
+        }
+        assert rated["normalized_power"] == 231
+        assert "rpe" not in unrated
+        assert response["metadata"]["subjective_scales"] == {"feel": "1-5", "rpe": "1-10"}
+
+
 class TestSearchActivities:
     async def test_success(self, mock_config, respx_mock):
         respx_mock.get("/athlete/i123456/activities/search").mock(
@@ -201,6 +313,37 @@ class TestSearchActivitiesFull:
         assert activity["training_load"] == 60
         assert activity["intensity_factor"] == 0.95
         assert "weather" not in activity
+
+    async def test_normalized_power_from_icu_weighted_avg_watts(self, mock_config, respx_mock):
+        """The API sends NP as `icu_weighted_avg_watts`; it has no `normalized_power` key."""
+        respx_mock.get("/athlete/i123456/activities/search-full").mock(
+            return_value=Response(
+                200,
+                json=[
+                    {
+                        "id": "a1",
+                        "name": "FTP Test",
+                        "start_date_local": "2026-05-15T08:00:00",
+                        "type": "Ride",
+                        "icu_average_watts": 270,
+                        "icu_weighted_avg_watts": 284,
+                    },
+                    {
+                        "id": "a2",
+                        "name": "Easy Run",
+                        "start_date_local": "2026-05-14T08:00:00",
+                        "type": "Run",
+                        "icu_weighted_avg_watts": None,
+                    },
+                ],
+            )
+        )
+
+        result = await search_activities_full(query="FTP", ctx=_make_ctx(mock_config))
+        response = json.loads(result)
+        with_power, without_power = response["data"]["activities"]
+        assert with_power["performance"]["normalized_power"] == 284
+        assert "performance" not in without_power
 
     async def test_includes_weather_block(self, mock_config, respx_mock):
         respx_mock.get("/athlete/i123456/activities/search-full").mock(

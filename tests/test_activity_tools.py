@@ -527,6 +527,64 @@ class TestActivityTools:
         assert "subjective" not in response["data"]
         assert "subjective_scales" not in response.get("metadata", {})
 
+    async def test_get_activity_details_session_rpe_and_compliance(self, mock_config, respx_mock):
+        mock_ctx = MagicMock()
+        mock_ctx.get_state = AsyncMock(return_value=mock_config)
+
+        respx_mock.get("/activity/a123").mock(
+            return_value=Response(
+                200,
+                json={
+                    "id": "a123",
+                    "start_date_local": "2026-03-20T10:00:00",
+                    "name": "Test Ride",
+                    "type": "Ride",
+                    "moving_time": 3600,
+                    "icu_training_load": 80,
+                    "icu_rpe": 6,
+                    "perceived_exertion": None,
+                    "feel": 3,
+                    "session_rpe": 360,
+                    "compliance": 88.26,
+                },
+            )
+        )
+
+        result = await get_activity_details(activity_id="a123", ctx=mock_ctx)
+        response = json.loads(result)
+
+        assert response["data"]["subjective"] == {"feel": 3, "rpe": 6, "session_rpe": 360}
+        assert response["data"]["training"]["compliance_pct"] == 88.3
+        assert response["metadata"]["subjective_scales"] == {"feel": "1-5", "rpe": "1-10"}
+
+    async def test_get_activity_details_null_session_rpe_and_compliance(
+        self, mock_config, respx_mock
+    ):
+        mock_ctx = MagicMock()
+        mock_ctx.get_state = AsyncMock(return_value=mock_config)
+
+        respx_mock.get("/activity/a123").mock(
+            return_value=Response(
+                200,
+                json={
+                    "id": "a123",
+                    "start_date_local": "2026-03-20T10:00:00",
+                    "name": "Test Ride",
+                    "type": "Ride",
+                    "icu_training_load": 80,
+                    "icu_rpe": None,
+                    "session_rpe": None,
+                    "compliance": None,
+                },
+            )
+        )
+
+        result = await get_activity_details(activity_id="a123", ctx=mock_ctx)
+        response = json.loads(result)
+
+        assert "subjective" not in response["data"]
+        assert "compliance_pct" not in response["data"]["training"]
+
     async def test_get_activity_details_partial_nutrition(self, mock_config, respx_mock):
         """Nutrition section omits null fields; preserves zero values."""
         mock_ctx = MagicMock()
